@@ -4,3 +4,4 @@ local.php
 /download_pdf
 __pycache__/
 *.py[cod]
+/storage

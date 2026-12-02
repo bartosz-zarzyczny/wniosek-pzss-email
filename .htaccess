@@ -14,7 +14,7 @@ Options -Indexes
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
-    RewriteRule ^(database|tools|download_pdf|lib|tests)(/|$) - [R=404,L]
+    RewriteRule ^(database|tools|download_pdf|lib|tests|templates|storage)(/|$) - [R=404,L]
 </IfModule>
 
 <Files "wniosek-o-przedluzenie-licencji-zawodniczej.pdf">

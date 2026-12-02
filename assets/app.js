@@ -284,6 +284,11 @@
     });
 
     form.addEventListener('submit', (event) => {
+        const confirmMessage = event.submitter && event.submitter.dataset.confirm;
+        if (confirmMessage && !window.confirm(confirmMessage)) {
+            event.preventDefault();
+            return;
+        }
         const overflowRows = rows.slice(pdfRowLimit).filter(rowHasData);
         if (overflowRows.length === 0) {
             return;
@@ -310,6 +315,9 @@
             body.set('first_name', firstName);
             body.set('last_name', lastName);
             body.set('license', license);
+            if (form.dataset.lookupContext) {
+                body.set('context', form.dataset.lookupContext);
+            }
             lookupButton.disabled = true;
             lookupStatus.textContent = 'Szukam startów…';
             try {

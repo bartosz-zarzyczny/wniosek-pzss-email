@@ -12,15 +12,14 @@ require_once __DIR__ . '/lib/StartLookup.php';
 require_once __DIR__ . '/lib/Schema.php';
 require_once __DIR__ . '/lib/AdminAuth.php';
 require_once __DIR__ . '/lib/AdminSettings.php';
+require_once __DIR__ . '/lib/helpers.php';
+require_once __DIR__ . '/lib/AthleteRepository.php';
+require_once __DIR__ . '/lib/ApplicationService.php';
+require_once __DIR__ . '/lib/ApplicationMailer.php';
 
 header('Cache-Control: no-store, private');
 header('X-Frame-Options: DENY');
 header('X-Robots-Tag: noindex, nofollow');
-
-function h(string $value): string
-{
-    return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-}
 
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
@@ -33,7 +32,7 @@ $user = null;
 $userCount = 0;
 $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
 $requestedTab = $_POST['tab'] ?? $_GET['tab'] ?? 'import';
-$activeTab = is_string($requestedTab) && in_array($requestedTab, ['import', 'settings'], true)
+$activeTab = is_string($requestedTab) && in_array($requestedTab, ['import', 'athletes', 'applications', 'settings'], true)
     ? $requestedTab
     : 'import';
 $settingsPath = __DIR__ . '/settings.json';
@@ -44,6 +43,13 @@ $headerTexts = AdminSettings::headerDefaults();
 $recipientsValue = '';
 $senderValue = '';
 $calendarUrlsValue = '';
+$baseUrlValue = '';
+$loginValues = AdminSettings::loginDefaults();
+$athleteQuery = is_string($_GET['q'] ?? null) ? trim($_GET['q']) : '';
+$filterYear = filter_var($_GET['year'] ?? null, FILTER_VALIDATE_INT);
+$filterYear = $filterYear !== false && $filterYear >= 2020 && $filterYear <= 2099 ? $filterYear : null;
+$filterStatus = is_string($_GET['status'] ?? null) ? $_GET['status'] : 'active';
+$viewApplicationId = filter_var($_GET['view'] ?? null, FILTER_VALIDATE_INT);
 
 try {
     $pdo = StartLookup::connect();
@@ -80,9 +86,34 @@ if ($pdo !== null) {
                 : '';
             $calendarUrls = AdminSettings::calendarUrls($adminSettings);
             $calendarUrlsValue = implode(PHP_EOL, $calendarUrls);
+            $baseUrlValue = is_string($adminSettings['base_url'] ?? null) ? $adminSettings['base_url'] : '';
+            $loginValues = AdminSettings::loginSettings($adminSettings);
         } catch (RuntimeException $exception) {
             error_log('Odczyt ustawień panelu: ' . $exception->getMessage());
             $errors[] = $exception->getMessage();
+        }
+    }
+
+    if ($user !== null && ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && is_string($_GET['export'] ?? null)) {
+        if ($_GET['export'] === 'athletes') {
+            header('Content-Type: text/csv; charset=UTF-8');
+            header('Content-Disposition: attachment; filename="zawodnicy.csv"');
+            echo AthleteRepository::toCsv(AthleteRepository::all($pdo));
+            exit;
+        }
+        if ($_GET['export'] === 'applications') {
+            header('Content-Type: text/csv; charset=UTF-8');
+            header('Content-Disposition: attachment; filename="wnioski.csv"');
+            $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, ['Rok', 'Nazwisko', 'Imię', 'E-mail', 'Licencja', 'Status', 'Wysłano', 'Wersja PDF'], ';', '"', '');
+            foreach (ApplicationService::listAll($pdo, $filterYear, $filterStatus, $athleteQuery) as $row) {
+                fputcsv($out, [$row['license_year'], $row['last_name'], $row['first_name'], $row['email'],
+                    $row['license_number'], ApplicationService::STATUS_LABELS[$row['status']] ?? $row['status'],
+                    $row['submitted_at'], $row['current_version']], ';', '"', '');
+            }
+            fclose($out);
+            exit;
         }
     }
 
@@ -134,6 +165,11 @@ if ($pdo !== null) {
             $recipientsValue = $field('recipients');
             $senderValue = $field('from_email');
             $calendarUrlsValue = $field('calendar_urls');
+            $baseUrlValue = $field('base_url');
+            $loginPosted = [];
+            foreach (['login_mode', 'login_link_ttl_minutes', 'login_session_hours', 'login_links_per_hour'] as $loginKey) {
+                $loginPosted[$loginKey] = $field($loginKey);
+            }
             if (!$settingsAvailable) {
                 $errors[] = 'Nie można zapisać ustawień, ponieważ nie udało się odczytać settings.json.';
             } else {
@@ -148,12 +184,18 @@ if ($pdo !== null) {
                     $updatedSettings['from_email'] = AdminSettings::parseSender($senderValue);
                     $updatedSettings['calendar_urls'] = AdminSettings::parseCalendarUrls($calendarUrlsValue);
                     unset($updatedSettings['calendar_url']);
+                    $updatedSettings['base_url'] = AdminSettings::parseBaseUrl($baseUrlValue);
+                    $loginValues = AdminSettings::parseLoginSettings($loginPosted);
+                    foreach ($loginValues as $key => $value) {
+                        $updatedSettings[$key] = $value;
+                    }
                     AdminSettings::save($settingsPath, $updatedSettings);
                     $adminSettings = $updatedSettings;
                     $licenseYearValue = (string) $adminSettings['license_year'];
                     $recipientsValue = implode(PHP_EOL, $adminSettings['recipients']);
                     $senderValue = (string) $adminSettings['from_email'];
                     $calendarUrlsValue = implode(PHP_EOL, $adminSettings['calendar_urls']);
+                    $baseUrlValue = (string) $adminSettings['base_url'];
                     $notice = 'Ustawienia zostały zapisane.';
                 } catch (InvalidArgumentException | RuntimeException $exception) {
                     error_log('Zapis ustawień panelu: ' . $exception->getMessage());
@@ -177,6 +219,81 @@ if ($pdo !== null) {
                 AdminAuth::deleteUser($pdo, $id);
                 $notice = 'Użytkownik został usunięty.';
             }
+        } elseif ($user !== null && str_starts_with($action, 'athlete_')) {
+            $activeTab = 'athletes';
+            try {
+                if ($action === 'athlete_add') {
+                    AthleteRepository::create($pdo, [
+                        'first_name' => $field('first_name'), 'last_name' => $field('last_name'),
+                        'email' => $field('email'), 'license_number' => $field('license_number'),
+                    ]);
+                    $notice = 'Dodano zawodnika.';
+                } elseif ($action === 'athlete_update') {
+                    AthleteRepository::update($pdo, (int) $field('athlete_id'), [
+                        'first_name' => $field('first_name'), 'last_name' => $field('last_name'),
+                        'email' => $field('email'), 'license_number' => $field('license_number'),
+                    ], isset($_POST['active']));
+                    $notice = 'Zapisano zmiany zawodnika.';
+                } elseif ($action === 'athlete_delete') {
+                    AthleteRepository::delete($pdo, (int) $field('athlete_id'));
+                    $notice = 'Usunięto zawodnika.';
+                } elseif ($action === 'athlete_import') {
+                    $upload = $_FILES['csv'] ?? null;
+                    if (!is_array($upload) || (int) ($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK ||
+                        !is_string($upload['tmp_name'] ?? null) || !is_uploaded_file($upload['tmp_name'])) {
+                        throw new InvalidArgumentException('Wybierz plik CSV do importu.');
+                    }
+                    $parsedCsv = AthleteRepository::parseCsv((string) file_get_contents($upload['tmp_name']));
+                    $result = AthleteRepository::import($pdo, $parsedCsv['rows']);
+                    $notice = 'Import zakończony: dodano ' . $result['added'] . ', zaktualizowano ' . $result['updated'] . '.';
+                    foreach (array_slice($parsedCsv['errors'], 0, 20) as $csvError) {
+                        $errors[] = $csvError;
+                    }
+                }
+            } catch (InvalidArgumentException $exception) {
+                $errors[] = $exception->getMessage();
+            }
+        } elseif ($user !== null && str_starts_with($action, 'application_')) {
+            $activeTab = 'applications';
+            $applicationId = (int) $field('application_id');
+            $viewApplicationId = $applicationId;
+            try {
+                if ($action === 'application_unlock') {
+                    ApplicationService::unlock($pdo, $applicationId, (string) $user['username']);
+                    $notice = 'Wniosek został odblokowany do edycji.';
+                    $target = ApplicationService::find($pdo, $applicationId);
+                    if ($target !== null && $adminSettings !== []) {
+                        try {
+                            ApplicationMailer::sendText(
+                                (string) $target['email'],
+                                'Wniosek licencyjny odblokowany do edycji',
+                                "Dzień dobry,\r\n\r\nTwój wniosek na rok " . (int) $target['license_year'] .
+                                " został odblokowany do edycji. Zaloguj się, popraw dane i wyślij go ponownie:\r\n" .
+                                AdminSettings::baseUrl($adminSettings) . "/login.php\r\n",
+                                ApplicationMailer::senderEmail($adminSettings)
+                            );
+                        } catch (Throwable $exception) {
+                            error_log('Powiadomienie o odblokowaniu: ' . $exception->getMessage());
+                        }
+                    }
+                } elseif ($action === 'application_archive') {
+                    ApplicationService::archive($pdo, $applicationId, (string) $user['username']);
+                    $notice = 'Wniosek został zarchiwizowany. Dokumenty pozostają zachowane.';
+                } elseif ($action === 'application_restore') {
+                    ApplicationService::restore($pdo, $applicationId, (string) $user['username']);
+                    $notice = 'Wniosek został przywrócony z archiwum.';
+                } elseif ($action === 'application_create') {
+                    $createYear = filter_var($field('license_year'), FILTER_VALIDATE_INT);
+                    $createAthlete = (int) $field('athlete_id');
+                    if ($createYear === false || $createYear < 2020 || $createYear > 2099 || $createAthlete <= 0) {
+                        throw new RuntimeException('Wybierz zawodnika i rok z zakresu 2020–2099.');
+                    }
+                    $viewApplicationId = ApplicationService::create($pdo, $createAthlete, $createYear, 'admin', (string) $user['username']);
+                    $notice = 'Wniosek jest gotowy (utworzony lub już istniejący).';
+                }
+            } catch (RuntimeException | PDOException $exception) {
+                $errors[] = $exception instanceof RuntimeException ? $exception->getMessage() : 'Błąd bazy danych.';
+            }
         }
     }
 }
@@ -189,6 +306,32 @@ if ($user !== null && $pdo !== null) {
         'competitions' => (int) $pdo->query('SELECT COUNT(*) FROM competitions')->fetchColumn(),
         'results' => (int) $pdo->query('SELECT COUNT(*) FROM competition_results')->fetchColumn(),
     ];
+}
+$athletes = [];
+$applicationRows = [];
+$applicationYears = [];
+$viewApplication = null;
+$viewFiles = [];
+$viewEvents = [];
+$viewState = null;
+$unlockRequests = 0;
+if ($user !== null && $pdo !== null) {
+    $unlockRequests = (int) $pdo->query("SELECT COUNT(*) FROM applications WHERE status = 'unlock_requested'")->fetchColumn();
+    if ($activeTab === 'athletes') {
+        $athletes = AthleteRepository::all($pdo, $athleteQuery);
+    } elseif ($activeTab === 'applications') {
+        $applicationRows = ApplicationService::listAll($pdo, $filterYear, $filterStatus, $athleteQuery);
+        $applicationYears = ApplicationService::years($pdo);
+        $allAthletes = AthleteRepository::all($pdo);
+        if (is_int($viewApplicationId) && $viewApplicationId > 0) {
+            $viewApplication = ApplicationService::find($pdo, $viewApplicationId);
+            if ($viewApplication !== null) {
+                $viewFiles = ApplicationService::files($pdo, $viewApplicationId);
+                $viewEvents = ApplicationService::events($pdo, $viewApplicationId);
+                $viewState = ApplicationService::formState($viewApplication, $viewApplication);
+            }
+        }
+    }
 }
 $csrf = (string) $_SESSION['csrf_token'];
 ?>
@@ -254,6 +397,8 @@ $csrf = (string) $_SESSION['csrf_token'];
     <?php else: ?>
         <nav class="admin-tabs" aria-label="Zakładki panelu">
             <a href="admin.php?tab=import" <?= $activeTab === 'import' ? 'aria-current="page"' : '' ?>>Import</a>
+            <a href="admin.php?tab=athletes" <?= $activeTab === 'athletes' ? 'aria-current="page"' : '' ?>>Zawodnicy</a>
+            <a href="admin.php?tab=applications" <?= $activeTab === 'applications' ? 'aria-current="page"' : '' ?>>Wnioski<?= $unlockRequests > 0 ? ' (' . $unlockRequests . ' do odblokowania)' : '' ?></a>
             <a href="admin.php?tab=settings" <?= $activeTab === 'settings' ? 'aria-current="page"' : '' ?>>Ustawienia i użytkownicy</a>
         </nav>
         <?php if ($activeTab === 'import'): ?>
@@ -329,6 +474,10 @@ $csrf = (string) $_SESSION['csrf_token'];
                     <p class="admin-status" data-manual-status role="status" aria-live="polite"></p>
                 </form>
             </section>
+        <?php elseif ($activeTab === 'athletes'): ?>
+            <?php require __DIR__ . '/templates/admin_athletes.php'; ?>
+        <?php elseif ($activeTab === 'applications'): ?>
+            <?php require __DIR__ . '/templates/admin_applications.php'; ?>
         <?php else: ?>
             <section class="admin-card">
                 <h2>Ustawienia formularza</h2>
@@ -368,6 +517,30 @@ $csrf = (string) $_SESSION['csrf_token'];
                     <label class="field field-wide"><span>Adresy kalendarzy</span>
                         <textarea name="calendar_urls" rows="5" required><?= h($calendarUrlsValue) ?></textarea>
                         <small>Jeden link HTTP/HTTPS w każdym wierszu; maksymalnie 20. Przy imporcie skanowany jest tylko wybrany link.</small>
+                    </label>
+                    <label class="field field-wide"><span>Adres strony (base_url)</span>
+                        <input name="base_url" type="url" maxlength="200" placeholder="https://przyklad.pl/wniosek" value="<?= h($baseUrlValue) ?>">
+                        <small>Używany w linkach z e-maili (logowanie, powiadomienia). Zalecany; bez niego adres jest budowany z nagłówka Host.</small>
+                    </label>
+                    <h3>Logowanie zawodników</h3>
+                    <label class="field"><span>Tryb formularza</span>
+                        <select name="login_mode">
+                            <option value="public" <?= $loginValues['login_mode'] === 'public' ? 'selected' : '' ?>>Anonimowy (obecny formularz)</option>
+                            <option value="login" <?= $loginValues['login_mode'] === 'login' ? 'selected' : '' ?>>Z logowaniem zawodnika</option>
+                        </select>
+                        <small>Po włączeniu logowania strona główna przekierowuje do logowania. Zawodnicy muszą być na liście w zakładce „Zawodnicy”.</small>
+                    </label>
+                    <label class="field"><span>Ważność linku logującego (minuty)</span>
+                        <input name="login_link_ttl_minutes" type="number" min="5" max="10080" step="1" value="<?= (int) $loginValues['login_link_ttl_minutes'] ?>" required>
+                        <small>5–10080 (do 7 dni); domyślnie 4320 = 3 dni. Dotyczy nowo wysłanych linków.</small>
+                    </label>
+                    <label class="field"><span>Czas sesji zawodnika (godziny)</span>
+                        <input name="login_session_hours" type="number" min="1" max="72" step="1" value="<?= (int) $loginValues['login_session_hours'] ?>" required>
+                        <small>Czas bezczynności, po którym zawodnik jest wylogowywany; 1–72, domyślnie 8.</small>
+                    </label>
+                    <label class="field"><span>Limit linków na godzinę</span>
+                        <input name="login_links_per_hour" type="number" min="1" max="20" step="1" value="<?= (int) $loginValues['login_links_per_hour'] ?>" required>
+                        <small>Na jeden adres e-mail; dla jednego adresu IP limit jest pięciokrotnie większy. Domyślnie 3.</small>
                     </label>
                     <button class="button button-primary" type="submit" <?= $settingsAvailable ? '' : 'disabled' ?>>Zapisz ustawienia</button>
                 </form>

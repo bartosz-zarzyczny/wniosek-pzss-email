@@ -5,6 +5,11 @@ final class AdminSettings
 {
     private const MAX_EMAIL_ADDRESSES = 20;
     private const MAX_CALENDAR_URLS = 20;
+    private const LOGIN_RANGES = [
+        'login_link_ttl_minutes' => [5, 10080],
+        'login_session_hours' => [1, 72],
+        'login_links_per_hour' => [1, 20],
+    ];
     private const HEADER_DEFAULTS = [
         'brand_aria_label' => 'Formularz wniosku licencyjnego',
         'brand_mark' => 'Z',
@@ -170,6 +175,98 @@ final class AdminSettings
             !isset($parts['user']) &&
             !isset($parts['pass']) &&
             !isset($parts['fragment']);
+    }
+
+    /** @return array{login_mode:string,login_link_ttl_minutes:int,login_session_hours:int,login_links_per_hour:int} */
+    public static function loginDefaults(): array
+    {
+        return [
+            'login_mode' => 'public',
+            'login_link_ttl_minutes' => 4320,
+            'login_session_hours' => 8,
+            'login_links_per_hour' => 3,
+        ];
+    }
+
+    /** @param array<string,mixed> $settings
+     *  @return array{login_mode:string,login_link_ttl_minutes:int,login_session_hours:int,login_links_per_hour:int}
+     */
+    public static function loginSettings(array $settings): array
+    {
+        $result = self::loginDefaults();
+        if (($settings['login_mode'] ?? null) === 'login') {
+            $result['login_mode'] = 'login';
+        }
+        foreach (self::LOGIN_RANGES as $key => [$min, $max]) {
+            $value = filter_var($settings[$key] ?? null, FILTER_VALIDATE_INT);
+            if ($value !== false && $value >= $min && $value <= $max) {
+                $result[$key] = $value;
+            }
+        }
+        return $result;
+    }
+
+    /** @param array<string,string> $values
+     *  @return array{login_mode:string,login_link_ttl_minutes:int,login_session_hours:int,login_links_per_hour:int}
+     */
+    public static function parseLoginSettings(array $values): array
+    {
+        $result = self::loginDefaults();
+        $mode = is_string($values['login_mode'] ?? null) ? trim($values['login_mode']) : '';
+        if (!in_array($mode, ['public', 'login'], true)) {
+            throw new InvalidArgumentException('Wybierz tryb formularza: anonimowy albo z logowaniem.');
+        }
+        $result['login_mode'] = $mode;
+        $labels = [
+            'login_link_ttl_minutes' => 'Ważność linku logującego (minuty)',
+            'login_session_hours' => 'Czas sesji zawodnika (godziny)',
+            'login_links_per_hour' => 'Limit linków na godzinę',
+        ];
+        foreach (self::LOGIN_RANGES as $key => [$min, $max]) {
+            $raw = is_string($values[$key] ?? null) ? trim($values[$key]) : '';
+            $value = filter_var($raw, FILTER_VALIDATE_INT);
+            if ($value === false || $value < $min || $value > $max) {
+                throw new InvalidArgumentException($labels[$key] . ': podaj liczbę z zakresu ' . $min . '–' . $max . '.');
+            }
+            $result[$key] = $value;
+        }
+        return $result;
+    }
+
+    public static function parseBaseUrl(string $value): string
+    {
+        $value = rtrim(trim($value), '/');
+        if ($value === '') {
+            return '';
+        }
+        $parts = parse_url($value);
+        if (!self::isValidCalendarUrl($value) || !is_array($parts) ||
+            isset($parts['query']) || strlen($value) > 200) {
+            throw new InvalidArgumentException('Adres strony (base_url) musi być linkiem HTTP lub HTTPS bez parametrów.');
+        }
+        return $value;
+    }
+
+    /**
+     * Adres bazowy aplikacji używany w linkach z e-maili. Preferowany jest base_url z ustawień;
+     * w przeciwnym razie adres jest budowany z nagłówka Host (po sprawdzeniu poprawności).
+     *
+     * @param array<string,mixed> $settings
+     */
+    public static function baseUrl(array $settings): string
+    {
+        $configured = is_string($settings['base_url'] ?? null) ? rtrim(trim($settings['base_url']), '/') : '';
+        if ($configured !== '' && self::isValidCalendarUrl($configured)) {
+            return $configured;
+        }
+        $host = (string) ($_SERVER['HTTP_HOST'] ?? '');
+        if (!preg_match('/^[A-Za-z0-9.-]+(:\d{1,5})?$/', $host)) {
+            throw new RuntimeException('Ustaw adres strony (base_url) w ustawieniach panelu.');
+        }
+        $https = isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+        $dir = str_replace('\\', '/', dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/')));
+        $dir = $dir === '/' || $dir === '.' ? '' : rtrim($dir, '/');
+        return ($https ? 'https://' : 'http://') . $host . $dir;
     }
 
     /** @param array<string,mixed> $settings */
