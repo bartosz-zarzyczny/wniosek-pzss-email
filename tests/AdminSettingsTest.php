@@ -84,3 +84,37 @@ try {
 }
 
 echo "Testy AdminSettings: OK\n";
+
+$loginDefaults = AdminSettings::loginSettings([]);
+expectAdminSettings(
+    $loginDefaults['login_mode'] === 'public' && $loginDefaults['login_link_ttl_minutes'] === 4320 &&
+        $loginDefaults['login_session_hours'] === 8 && $loginDefaults['login_links_per_hour'] === 3,
+    'Domyślna ważność linku logującego to 3 dni (4320 min), sesja 8 h, limit 3 linki na godzinę.'
+);
+expectAdminSettings(
+    AdminSettings::loginSettings(['login_link_ttl_minutes' => 1, 'login_mode' => 'x'])['login_link_ttl_minutes'] === 4320,
+    'Wartość spoza zakresu w settings.json powinna wrócić do domyślnej.'
+);
+$parsedLogin = AdminSettings::parseLoginSettings([
+    'login_mode' => 'login', 'login_link_ttl_minutes' => '60', 'login_session_hours' => '12', 'login_links_per_hour' => '5',
+]);
+expectAdminSettings(
+    $parsedLogin['login_mode'] === 'login' && $parsedLogin['login_link_ttl_minutes'] === 60,
+    'Poprawne ustawienia logowania powinny zostać zaakceptowane.'
+);
+foreach ([
+    ['login_link_ttl_minutes' => '4'], ['login_link_ttl_minutes' => '10081'],
+    ['login_session_hours' => '0'], ['login_links_per_hour' => '21'], ['login_mode' => 'inny'],
+] as $badLogin) {
+    $rejected = false;
+    try {
+        AdminSettings::parseLoginSettings($badLogin + [
+            'login_mode' => 'public', 'login_link_ttl_minutes' => '4320', 'login_session_hours' => '8', 'login_links_per_hour' => '3',
+        ]);
+    } catch (InvalidArgumentException) {
+        $rejected = true;
+    }
+    expectAdminSettings($rejected, 'Ustawienia logowania spoza zakresu powinny zostać odrzucone.');
+}
+expectAdminSettings(AdminSettings::parseBaseUrl('https://example.pl/wniosek/') === 'https://example.pl/wniosek', 'Adres bazowy powinien być pozbawiony końcowego ukośnika.');
+expectAdminSettings(AdminSettings::parseBaseUrl('') === '', 'Pusty adres bazowy jest dozwolony.');

@@ -28,7 +28,7 @@ Testowane na prostym hostingu VH.pl (https://vh.pl/hosting-www w wersji S). Jeż
 
    `license_year` musi być z zakresu 2020–2099. Teksty `brand_aria_label`, `brand_mark`, `brand_title`, `brand_subtitle` i `header_label` konfigurują treści nagłówka formularza. `recipients` może zawierać jeden lub kilka adresów; wiadomość jest wysyłana osobno do każdego z nich. Plik `settings.json` jest w `.gitignore` i nie jest częścią repozytorium — utwórz go ręcznie na każdym środowisku, kopiując wzór z `settings.json-example` (zawiera adresy przykładowe `klub@example.com` i `prezes@example.com`, które zastąp właściwymi). Ustaw `from_email` na adres w domenie obsługiwanej przez hosting i skonfiguruj dla niej SPF/DKIM zgodnie z panelem hostingu. Jeśli `from_email` pozostanie pusty, aplikacja spróbuje użyć `formularz@` plus domena bieżącej strony. `calendar_urls` zawiera listę stron kalendarzy importowanych przez panel, a `python_path` (polecenie Pythona ≥ 3.10) jest używane tylko przez panel administracyjny.
 4. Upewnij się, że PHP może korzystać z `mail()` oraz zapisywać pliki w systemowym katalogu tymczasowym. Hosting musi mieć skonfigurowaną pocztę wychodzącą; samo poprawne działanie PHP nie gwarantuje dostarczenia wiadomości.
-5. Opcjonalnie, dla wyszukiwania startów: utwórz bazę MySQL, skopiuj `local.example.php` jako `local.php`, uzupełnij dane dostępowe i otwórz `admin.php` (patrz „Baza wyników i panel administracyjny”).
+5. Opcjonalnie, dla wyszukiwania startów i wniosków z logowaniem: utwórz bazę MySQL, skopiuj `local.example.php` jako `local.php`, uzupełnij dane dostępowe (oraz opcjonalnie `storage_dir` i `encryption_key`) i otwórz `admin.php` (patrz „Baza wyników i panel administracyjny” i „Wnioski online z logowaniem zawodnika”).
 6. Otwórz stronę przez HTTPS i wykonaj test, kontrolując skrzynkę odbiorczą oraz folder spam. Nie wysyłaj danych testowych do rzeczywistych adresów bez zgody ich właścicieli.
 
 Plik `.htaccess` blokuje bezpośredni dostęp HTTP do `settings.json`, oryginalnego PDF i fontu. Nie usuwaj tych reguł przy wdrożeniu na Apache. Ustawienia PHP dotyczące limitów powinny dopuszczać wiadomość o rozmiarze co najmniej kilku megabajtów.
@@ -43,7 +43,7 @@ Plik `.htaccess` blokuje bezpośredni dostęp HTTP do `settings.json`, oryginaln
 - Pole „Uwagi” przyjmuje do 120 znaków (także długie nazwy konkurencji z importu); tekst jest zawijany w kolumnie PDF.
 - Wiadomość ma temat `Licencja 2027 – Imię NAZWISKO`; rok można zmienić w `settings.json`.
 - PDF można pobrać bez wysyłania e-maila albo wysłać jako załącznik MIME. Po wysłaniu dostępne jest także pobranie kopii przez jednorazowy link ważny 15 minut.
-- Dane z formularza nie są zapisywane w bazie ani w plikach aplikacji (baza zawiera tylko publiczne wyniki zawodów, konta administratorów i skróty adresów IP do limitu prób). Tymczasowy PDF znajduje się poza katalogiem strony, jest usuwany po pobraniu, a wygasłe pliki są sprzątane przy kolejnych wejściach na stronę. Formularz ma ograniczenie częstotliwości wysyłek dla adresu IP.
+- W trybie anonimowym dane z formularza nie są zapisywane w bazie ani w plikach aplikacji (baza zawiera wtedy tylko publiczne wyniki zawodów, konta administratorów i skróty adresów IP do limitu prób). W trybie z logowaniem wnioski są zapisywane na koncie zawodnika — patrz „Wnioski online z logowaniem zawodnika”. Tymczasowy PDF znajduje się poza katalogiem strony, jest usuwany po pobraniu, a wygasłe pliki są sprzątane przy kolejnych wejściach na stronę. Formularz ma ograniczenie częstotliwości wysyłek dla adresu IP.
 - Wysyłka e-mail wymaga odpowiedzi na proste pytanie zabezpieczające (captcha), np. „Broń krótka w dynamice o kalibrze 9x19” → `pistolet`. Pytanie jest losowane z listy `$captchaQuestions` w `index.php` i zmienia się przy każdym wyświetleniu oraz próbie wysyłki. Wielkość liter i polskie znaki w odpowiedzi nie mają znaczenia. Pobranie PDF nie wymaga captchy. Aby dodać pytanie, dopisz parę `['Pytanie', 'odpowiedz']`, z odpowiedzią małymi literami bez polskich znaków.
 - Podpis wnioskodawcy pozostaje pusty. Wygenerowany dokument należy podpisać, jeżeli wymaga tego procedura klubu.
 
@@ -89,6 +89,36 @@ Tabele tworzy `database/schema.sql`; panel administracyjny sam dodaje brakujące
 - **Limity hostingu:** pliki są przetwarzane po jednym na żądanie AJAX (limit 30 s), postęp widać w tabeli. Do odczytu PDF używany jest `tools/parse_pdf.py` z dołączoną biblioteką `pypdf` (`tools/vendor/`, licencja BSD) uruchamiany przez `proc_open`; hosting musi udostępniać Python ≥ 3.10 (przycisk „Sprawdź Pythona” pokazuje wersję i status). Ścieżkę zmienisz w `python_path`.
 - **Dyscyplina:** w imporcie z kalendarza brana jest z treści PDF (np. protokoły Legion Tarnów), a w pozostałych przypadkach z zaznaczeń P/K/S w kalendarzu MZSS, gdy jest jednoznaczna. Parser rozpoznaje również dynamiczne kategorie w nagłówkach wyników, protokołów i kategorii: `MINI RIFLE` oraz `PC OPTICS` jako karabin, pozostałe obsługiwane kategorie jako pistolet. Zestawienia Senior, które powielają wyniki kategorii podstawowych, są pomijane. W imporcie ręcznym można zaznaczyć kilka dyscyplin domyślnych; kategorie rozpoznane w PDF są przypisywane do dyscyplin osobno. Nierozpoznane wiersze są pomijane z komunikatem; zawodnicy bez numeru licencji mogą być importowani i są wyszukiwani po imieniu i nazwisku. Kalendarz zaimportowanych ręcznie zawodów jest wybierany w formularzu importu.
 - Zawody spoza kalendarza MZSS (np. PZSS) można dodać ręcznie narzędziem `tools/import_results.py`, które generuje `database/data.sql` (usuwa i wstawia tylko rekordy bez `source_key`). Powtarzające się starty (ta sama data i dyscyplina) są w wynikach wyszukiwania scalane.
+## Wnioski online z logowaniem zawodnika
+
+Oprócz anonimowego formularza aplikacja ma tryb, w którym zawodnik loguje się na swoje konto, a jego wnioski są zapisywane w bazie. Tryb przełącza się w panelu admina (Ustawienia → „Tryb formularza”; `login_mode` w `settings.json`). Domyślnie włączony jest tryb anonimowy (`public`), więc wdrożenie niczego nie zmienia, dopóki administrator go nie przełączy. W trybie `login` strona główna przekierowuje do `login.php`.
+
+### Jak to działa dla zawodnika
+
+1. Administrator dodaje zawodnika w zakładce **Zawodnicy** (imię, nazwisko, e-mail, numer licencji) albo importuje listę z CSV.
+2. Zawodnik wpisuje swój e-mail na `login.php` i dostaje jednorazowy link (domyślnie ważny 3 dni). Odpowiedź jest zawsze taka sama, niezależnie od tego, czy adres jest na liście. Link otwiera stronę z przyciskiem „Zaloguj się” — samo otwarcie linku (np. przez skaner poczty) nie zużywa tokenu.
+3. W `applications.php` zawodnik widzi swoje wnioski (po jednym na rok) i może utworzyć wniosek na rok z ustawień. Imię, nazwisko i numer licencji są wpisane automatycznie i nie można ich zmienić.
+4. **Zapisz** zachowuje wersję roboczą bez sprawdzania kompletności. **Wyślij** wykonuje pełną walidację, generuje PDF, wysyła go na adresy `recipients` (kopia trafia też do zawodnika), zapisuje kolejną wersję PDF i blokuje wniosek. **Pobierz PDF** generuje podgląd bez wysyłki. Captcha w tym trybie nie jest wymagana.
+5. Wysłany wniosek jest zablokowany. Zawodnik może kliknąć „Poproś o odblokowanie do edycji” (z opcjonalnym powodem); administrator dostaje e-mail. Po odblokowaniu zawodnik poprawia dane i wysyła wniosek ponownie jako nową wersję — poprzednie wersje PDF zostają.
+
+### Panel administratora
+
+- **Zawodnicy:** edycja listy, dezaktywacja, usuwanie (tylko osób bez wniosków), import i eksport CSV (kolumny: imię, nazwisko, e-mail, numer licencji; separator `;` lub `,`; UTF-8 albo Windows-1250; nagłówek opcjonalny; istniejące adresy e-mail są aktualizowane).
+- **Wnioski:** wszystkie rozpoczęte i wysłane wnioski z filtrem po roku, statusie i frazie; szczegóły z historią zdarzeń; pobieranie PDF każdej wersji; **Odblokuj** (z prośbą lub bez niej — zawodnik dostaje e-mail), **Archiwizuj** i **Przywróć**; ręczne tworzenie wniosku dla zawodnika; eksport listy do CSV. Prośby o odblokowanie są na górze listy i widoczne w nazwie zakładki.
+- **Ustawienia:** tryb formularza, ważność linku logującego (5–10080 min, domyślnie 4320 = 3 dni), czas sesji zawodnika (1–72 h, domyślnie 8), limit próśb o link na godzinę (1–20, domyślnie 3 na e-mail i 5× więcej na adres IP) oraz `base_url` — adres strony używany w linkach z e-maili. **Ustaw `base_url`**; bez niego adres jest budowany z nagłówka `Host`.
+
+### Statusy wniosku
+
+`draft` (robocza) → `submitted` (wysłany) → `unlock_requested` (prośba) → `unlocked` (odblokowany) → `submitted` …; `archived` z dowolnego stanu. Edycja jest możliwa tylko w `draft` i `unlocked`, co serwer sprawdza przy każdym zapisie. Archiwizacja niczego nie usuwa — dokumenty pozostają do dyspozycji, a wniosek można przywrócić.
+
+### Dane, prywatność i bezpieczeństwo
+
+- Wnioski są przechowywane w bazie (tabele `athletes`, `applications`, `application_files`, `application_events`, `login_tokens`, `link_requests`), a wygenerowane PDF-y w katalogu `storage/` (domyślnie w folderze aplikacji, zablokowany w `.htaccess`). Najlepiej ustaw w `local.php` klucz `storage_dir` na katalog **poza** folderem strony WWW. PDF-y i baza powinny trafiać do kopii zapasowej — sprawdź, czy hosting ją obejmuje.
+- Wniosek zawiera dane osobowe, w tym opcjonalny PESEL. Zaktualizuj informację o przetwarzaniu danych i ustal okres przechowywania dokumentów. PESEL w bazie jest szyfrowany (AES-256-GCM) kluczem `encryption_key` z `local.php` (`php -r "echo base64_encode(random_bytes(32));"`); **bez klucza PESEL nie jest zapisywany w bazie** i trzeba go wpisać ponownie. Wygenerowany PDF zawiera PESEL zawsze, jeśli został podany.
+- Tokeny logowania są przechowywane wyłącznie jako skrót SHA-256, są jednorazowe, a wysłanie nowego linku unieważnia wcześniejsze. Sesja zawodnika ma osobną nazwę i katalog (`storage/sessions`), `HttpOnly`, `SameSite=Lax`, `Secure` przy HTTPS oraz regenerację ID po zalogowaniu.
+- Zawodnik widzi wyłącznie własne wnioski i PDF-y; każde zapytanie sprawdza właściciela. Wszystkie akcje zapisu mają token CSRF, a zmiany stanu wykonywane są w transakcji z blokadą wiersza.
+- Linki logujące wysyła `mail()`, więc dostarczalność zależy od SPF/DKIM domeny nadawcy (`from_email`).
+
 ## Struktura projektu
 
 | Plik | Przeznaczenie |
@@ -109,6 +139,15 @@ Tabele tworzy `database/schema.sql`; panel administracyjny sam dodaje brakujące
 | `settings.json-example` | Wzór konfiguracji z adresami przykładowymi, zapisany w repozytorium; skopiuj go jako `settings.json` |
 | `.htaccess` | Blokada dostępu HTTP do `settings.json`, oryginalnego PDF i fontu oraz listingu katalogów (tylko Apache) |
 | `tests/PdfFillerTest.php` | Test generowania PDF |
+| `tests/ApplicationFormTest.php`, `tests/AthleteRepositoryTest.php` | Testy walidacji i zapisu wniosku, szyfrowania PESEL, importu CSV |
+| `login.php`, `applications.php`, `application.php`, `application_pdf.php` | Logowanie zawodnika, lista jego wniosków, formularz (zapis / wysyłka / prośba o odblokowanie), pobieranie własnych PDF |
+| `admin_pdf.php`, `templates/admin_*.php` | Panel: pobieranie PDF wniosków, zakładki „Zawodnicy” i „Wnioski” |
+| `templates/form.php`, `templates/footer.php`, `templates/athlete_header.php` | Wspólny szablon formularza (tryb anonimowy i zawodnika) oraz elementy układu |
+| `lib/ApplicationForm.php`, `lib/ApplicationMailer.php` | Walidacja wniosku, treść e-maila, generowanie PDF i wysyłka (wspólne dla obu trybów) |
+| `lib/ApplicationService.php`, `lib/AthleteRepository.php` | Stany wniosków, wersje PDF, archiwum; lista zawodników i import CSV |
+| `lib/AthleteAuth.php`, `lib/AthleteSession.php`, `lib/athlete_bootstrap.php` | Logowanie linkiem, sesja zawodnika, wspólny start stron zawodnika |
+| `lib/Storage.php`, `lib/Crypto.php`, `lib/helpers.php` | Katalog danych, szyfrowanie PESEL, funkcje pomocnicze |
+| `storage/` | PDF wniosków i sesje zawodników (poza repozytorium, zablokowany w `.htaccess`; najlepiej ustaw `storage_dir` poza folderem WWW) |
 
 ## Font
 
@@ -116,7 +155,7 @@ Tabele tworzy `database/schema.sql`; panel administracyjny sam dodaje brakujące
 
 ## Test PDF
 
-Uruchom `php tests/PdfFillerTest.php`, aby sprawdzić oznaczenia kalendarzy i łamanie nazw zawodów w generowanym PDF, `php tests/AdminSettingsTest.php`, aby sprawdzić ustawienia, oraz `php tests/StartLookupTest.php`, aby sprawdzić pierwszeństwo licencji i dopasowanie rekordów bez licencji (test wymaga sterownika PDO SQLite). Testy nie wysyłają wiadomości.
+Uruchom `php tests/PdfFillerTest.php`, aby sprawdzić oznaczenia kalendarzy i łamanie nazw zawodów w generowanym PDF, `php tests/AdminSettingsTest.php`, aby sprawdzić ustawienia, oraz `php tests/StartLookupTest.php`, aby sprawdzić pierwszeństwo licencji i dopasowanie rekordów bez licencji (test wymaga sterownika PDO SQLite), oraz `php tests/ApplicationFormTest.php` i `php tests/AthleteRepositoryTest.php` dla trybu z logowaniem. Testy nie wysyłają wiadomości.
 
 Importer wyników zachowuje nazwę konkurencji z każdego protokołu, nawet gdy ten sam zawodnik startuje kilka razy w tej samej dyscyplinie danego dnia. Nazwa trafia do pola „Uwagi” w formularzu. Wynik importu pokazuje, dla ilu startów udało się odczytać nazwę konkurencji. Po wdrożeniu tej wersji wymuś ponowny import odpowiedniego PDF w panelu administratora, aby odświeżyć już zaimportowane wyniki; panel automatycznie uzupełni brakującą kolumnę bazy.
 
