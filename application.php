@@ -22,6 +22,7 @@ $errors = [];
 $notice = '';
 $actorName = athleteName($athlete);
 $applicationYear = (int) $application['license_year'];
+$emailEnabled = AdminSettings::athleteEmailEnabled($settings);
 $state = ApplicationService::formState($application, $athlete);
 $form = $state['form'];
 $competitions = $state['competitions'];
@@ -32,7 +33,9 @@ $privacyChecked = $state['privacy'];
 if (isset($_GET['saved'])) {
     $notice = 'Zapisano wersję roboczą.';
 } elseif (isset($_GET['sent'])) {
-    $notice = 'Wniosek został wysłany. Kopia PDF jest dostępna poniżej.';
+    $notice = $_GET['sent'] === 'approval'
+        ? 'Wniosek został wysłany do zatwierdzenia i zablokowany do edycji. Kopia PDF jest dostępna poniżej.'
+        : 'Wniosek został wysłany e-mailem i zablokowany do edycji. Kopia PDF jest dostępna poniżej.';
 } elseif (isset($_GET['unlock'])) {
     $notice = 'Prośba o odblokowanie została wysłana do administratora.';
 }
@@ -69,7 +72,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $errors[] = $exception->getMessage();
             }
         }
-    } elseif (in_array($action, ['save', 'send', 'download'], true)) {
+    } elseif ($action === 'send' && !$emailEnabled) {
+        $errors[] = 'Wysyłka e-mailem jest wyłączona przez administratora. Użyj przycisku „Wyślij do zatwierdzenia”.';
+    } elseif (in_array($action, ['save', 'submit', 'send', 'download'], true)) {
         // Zawodnik nie zmienia danych tożsamości — zawsze pochodzą z listy zawodników.
         $post = $_POST;
         $post['applicant'] = is_array($post['applicant'] ?? null) ? $post['applicant'] : [];
@@ -105,6 +110,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                         header('Content-Length: ' . strlen($pdf));
                         header('X-Content-Type-Options: nosniff');
                         echo $pdf;
+                        exit;
+                    }
+
+                    if ($action === 'submit') {
+                        // Zgłoszenie do zatwierdzenia: zapis w bazie i blokada, bez wysyłki e-mail.
+                        ApplicationService::submit($pdo, $id, $parsed, $pdf, $actorName, null);
+                        header('Location: application.php?id=' . $id . '&sent=approval', true, 303);
                         exit;
                     }
 

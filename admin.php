@@ -45,6 +45,7 @@ $senderValue = '';
 $calendarUrlsValue = '';
 $baseUrlValue = '';
 $loginValues = AdminSettings::loginDefaults();
+$athleteEmailValue = true;
 $athleteQuery = is_string($_GET['q'] ?? null) ? trim($_GET['q']) : '';
 $filterYear = filter_var($_GET['year'] ?? null, FILTER_VALIDATE_INT);
 $filterYear = $filterYear !== false && $filterYear >= 2020 && $filterYear <= 2099 ? $filterYear : null;
@@ -88,6 +89,7 @@ if ($pdo !== null) {
             $calendarUrlsValue = implode(PHP_EOL, $calendarUrls);
             $baseUrlValue = is_string($adminSettings['base_url'] ?? null) ? $adminSettings['base_url'] : '';
             $loginValues = AdminSettings::loginSettings($adminSettings);
+            $athleteEmailValue = AdminSettings::athleteEmailEnabled($adminSettings);
         } catch (RuntimeException $exception) {
             error_log('Odczyt ustawień panelu: ' . $exception->getMessage());
             $errors[] = $exception->getMessage();
@@ -106,11 +108,11 @@ if ($pdo !== null) {
             header('Content-Disposition: attachment; filename="wnioski.csv"');
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF");
-            fputcsv($out, ['Rok', 'Nazwisko', 'Imię', 'E-mail', 'Licencja', 'Status', 'Wysłano', 'Wersja PDF'], ';', '"', '');
+            fputcsv($out, ['Rok', 'Nazwisko', 'Imię', 'E-mail', 'Licencja', 'Status', 'Wysłano', 'Wysłano e-mailem', 'Wersja PDF'], ';', '"', '');
             foreach (ApplicationService::listAll($pdo, $filterYear, $filterStatus, $athleteQuery) as $row) {
                 fputcsv($out, [$row['license_year'], $row['last_name'], $row['first_name'], $row['email'],
                     $row['license_number'], ApplicationService::STATUS_LABELS[$row['status']] ?? $row['status'],
-                    $row['submitted_at'], $row['current_version']], ';', '"', '');
+                    $row['submitted_at'], $row['emailed_at'] ?? '', $row['current_version']], ';', '"', '');
             }
             fclose($out);
             exit;
@@ -166,6 +168,7 @@ if ($pdo !== null) {
             $senderValue = $field('from_email');
             $calendarUrlsValue = $field('calendar_urls');
             $baseUrlValue = $field('base_url');
+            $athleteEmailValue = isset($_POST['athlete_email_enabled']);
             $loginPosted = [];
             foreach (['login_mode', 'login_link_ttl_minutes', 'login_session_hours', 'login_links_per_hour'] as $loginKey) {
                 $loginPosted[$loginKey] = $field($loginKey);
@@ -185,6 +188,7 @@ if ($pdo !== null) {
                     $updatedSettings['calendar_urls'] = AdminSettings::parseCalendarUrls($calendarUrlsValue);
                     unset($updatedSettings['calendar_url']);
                     $updatedSettings['base_url'] = AdminSettings::parseBaseUrl($baseUrlValue);
+                    $updatedSettings['athlete_email_enabled'] = $athleteEmailValue;
                     $loginValues = AdminSettings::parseLoginSettings($loginPosted);
                     foreach ($loginValues as $key => $value) {
                         $updatedSettings[$key] = $value;
@@ -530,6 +534,11 @@ $csrf = (string) $_SESSION['csrf_token'];
                         </select>
                         <small>Po włączeniu logowania strona główna przekierowuje do logowania. Zawodnicy muszą być na liście w zakładce „Zawodnicy”.</small>
                     </label>
+                    <label class="check-option field-wide">
+                        <input type="checkbox" name="athlete_email_enabled" value="1" <?= $athleteEmailValue ? 'checked' : '' ?>>
+                        <span>Pozwól zawodnikom wysyłać wniosek e-mailem (przycisk „Wyślij e-mailem”)</span>
+                    </label>
+                    <p class="privacy-note field-wide">Po odznaczeniu przycisk znika z formularza zawodnika, a serwer odrzuca taką wysyłkę. Zawodnik nadal może użyć „Wyślij do zatwierdzenia” — wniosek trafia wtedy do zakładki „Wnioski” bez wiadomości do odbiorców. Wiadomości z linkiem logującym i prośby o odblokowanie nie są tym wyłączane.</p>
                     <label class="field"><span>Ważność linku logującego (minuty)</span>
                         <input name="login_link_ttl_minutes" type="number" min="5" max="10080" step="1" value="<?= (int) $loginValues['login_link_ttl_minutes'] ?>" required>
                         <small>5–10080 (do 7 dni); domyślnie 4320 = 3 dni. Dotyczy nowo wysłanych linków.</small>

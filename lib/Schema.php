@@ -37,6 +37,14 @@ final class Schema
             $pdo->exec("ALTER TABLE competition_results ADD COLUMN competition_name VARCHAR(120) NOT NULL DEFAULT '' AFTER name_key");
         }
 
+        $hasEmailedAt = $pdo->query(
+            "SELECT COUNT(*) FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'applications' AND COLUMN_NAME = 'emailed_at'"
+        )->fetchColumn();
+        if ((int) $hasEmailedAt === 0) {
+            $pdo->exec('ALTER TABLE applications ADD COLUMN emailed_at DATETIME NULL AFTER submitted_at');
+        }
+
         $licenseNullable = $pdo->query(
             "SELECT IS_NULLABLE FROM information_schema.COLUMNS
              WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'competition_results' AND COLUMN_NAME = 'license_number'"

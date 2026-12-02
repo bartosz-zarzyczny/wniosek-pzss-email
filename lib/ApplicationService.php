@@ -179,13 +179,14 @@ final class ApplicationService
     }
 
     /**
-     * Wysyła wniosek: zapisuje dane i PDF (nowa wersja), wywołuje $send(), po powodzeniu blokuje edycję.
+     * Zgłasza wniosek: zapisuje dane i PDF (nowa wersja), opcjonalnie wywołuje $send() (wysyłka e-mail),
+     * po powodzeniu blokuje edycję. Bez $send wniosek jest tylko zgłoszony do zatwierdzenia w panelu.
      * Przy błędzie wysyłki poprzedni stan zostaje przywrócony, a plik usunięty.
      *
      * @param array<string,mixed> $parsed wynik ApplicationForm::parse() (pełna walidacja)
-     * @param callable(string):bool $send przyjmuje treść PDF, zwraca powodzenie wysyłki e-mail
+     * @param (callable(string):bool)|null $send przyjmuje treść PDF, zwraca powodzenie wysyłki e-mail; null = bez e-maila
      */
-    public static function submit(PDO $pdo, int $id, array $parsed, string $pdf, string $actorName, callable $send): void
+    public static function submit(PDO $pdo, int $id, array $parsed, string $pdf, string $actorName, ?callable $send): void
     {
         $pdo->beginTransaction();
         try {
@@ -207,7 +208,7 @@ final class ApplicationService
         try {
             self::writeData($pdo, $id, $parsed);
             $relative = self::storePdf($pdo, $id, (int) $row['license_year'], $version, $pdf);
-            if (!$send($pdf)) {
+            if ($send !== null && !$send($pdf)) {
                 throw new RuntimeException('Serwer nie przyjął wiadomości e-mail. Sprawdź konfigurację poczty hostingu i spróbuj ponownie później.');
             }
         } catch (Throwable $exception) {
@@ -224,9 +225,10 @@ final class ApplicationService
         $now = date('Y-m-d H:i:s');
         $pdo->prepare(
             "UPDATE applications SET status = 'submitted', current_version = :v, submitted_at = :t,
-                unlock_requested_at = NULL, unlock_note = NULL, updated_at = :t2 WHERE id = :id"
-        )->execute(['v' => $version, 't' => $now, 't2' => $now, 'id' => $id]);
-        self::event($pdo, $id, 'athlete', $actorName, 'submitted', 'Wersja ' . $version);
+                emailed_at = :e, unlock_requested_at = NULL, unlock_note = NULL, updated_at = :t2 WHERE id = :id"
+        )->execute(['v' => $version, 't' => $now, 'e' => $send !== null ? $now : null, 't2' => $now, 'id' => $id]);
+        self::event($pdo, $id, 'athlete', $actorName, 'submitted',
+            'Wersja ' . $version . ($send !== null ? ', wysłano e-mailem' : ', do zatwierdzenia (bez e-maila)'));
     }
 
     private static function storePdf(PDO $pdo, int $id, int $year, int $version, string $pdf): string
@@ -380,7 +382,7 @@ final class ApplicationService
             $like = '%' . addcslashes($query, '%_\\') . '%';
             $params += ['q' => $like, 'q2' => $like, 'q3' => $like, 'q4' => $like];
         }
-        $sql = 'SELECT a.id, a.license_year, a.status, a.current_version, a.submitted_at, a.unlock_requested_at,
+        $sql = 'SELECT a.id, a.license_year, a.status, a.current_version, a.submitted_at, a.emailed_at, a.unlock_requested_at,
                     a.unlock_note, a.updated_at, t.first_name, t.last_name, t.email, t.license_number
                 FROM applications a JOIN athletes t ON t.id = a.athlete_id' .
             ($where === [] ? '' : ' WHERE ' . implode(' AND ', $where)) .

@@ -118,3 +118,7 @@ foreach ([
 }
 expectAdminSettings(AdminSettings::parseBaseUrl('https://example.pl/wniosek/') === 'https://example.pl/wniosek', 'Adres bazowy powinien być pozbawiony końcowego ukośnika.');
 expectAdminSettings(AdminSettings::parseBaseUrl('') === '', 'Pusty adres bazowy jest dozwolony.');
+
+expectAdminSettings(AdminSettings::athleteEmailEnabled([]) === true, 'Wysyłka e-mailem przez zawodnika jest domyślnie włączona.');
+expectAdminSettings(AdminSettings::athleteEmailEnabled(['athlete_email_enabled' => false]) === false, 'Administrator może wyłączyć wysyłkę e-mailem.');
+expectAdminSettings(AdminSettings::athleteEmailEnabled(['athlete_email_enabled' => true]) === true, 'Włączona wysyłka e-mailem powinna być rozpoznana.');

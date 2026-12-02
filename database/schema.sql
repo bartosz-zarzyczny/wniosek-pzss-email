@@ -112,6 +112,7 @@ CREATE TABLE IF NOT EXISTS applications (
     pesel_enc TEXT NULL,
     current_version INT UNSIGNED NOT NULL DEFAULT 0,
     submitted_at DATETIME NULL,
+    emailed_at DATETIME NULL,
     unlock_requested_at DATETIME NULL,
     unlock_note VARCHAR(255) NULL,
     unlocked_at DATETIME NULL,

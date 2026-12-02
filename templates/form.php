@@ -6,6 +6,7 @@
  * $privacyChecked, $identityLocked, $readOnly, $lookupContext, $captchaQuestion (tylko public).
  */
 $identityAttr = $identityLocked ? ' readonly' : '';
+$emailEnabled = $emailEnabled ?? true;
 ?>
         <form id="license-form" method="post" action="<?= h($formAction) ?>" data-lookup-context="<?= h($lookupContext) ?>">
             <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
@@ -173,11 +174,14 @@ $identityAttr = $identityLocked ? ' readonly' : '';
                 </div>
             <?php elseif (!$readOnly): ?>
                 <div class="submit-row">
-                    <p>Pola oznaczone <b>*</b> są wymagane przy wysłaniu. „Zapisz” zachowuje wersję roboczą bez sprawdzania kompletności.</p>
+                    <p>Pola oznaczone <b>*</b> są wymagane przy wysłaniu. „Zapisz” zachowuje wersję roboczą bez sprawdzania kompletności. „Wyślij do zatwierdzenia” zgłasza wniosek w panelu administratora<?= $emailEnabled ? ', a „Wyślij e-mailem” dodatkowo przesyła go pocztą z PDF' : ' (wysyłka e-mailem jest wyłączona)' ?>.</p>
                     <div class="submit-actions">
                         <button class="button button-secondary" type="submit" name="action" value="download">Pobierz PDF</button>
                         <button class="button button-secondary" type="submit" name="action" value="save">Zapisz</button>
-                        <button class="button button-primary" type="submit" name="action" value="send" data-confirm="Po wysłaniu wniosek zostanie zablokowany do edycji. Wysłać wniosek?"><span>Wyślij</span><span aria-hidden="true">→</span></button>
+                        <button class="button button-primary" type="submit" name="action" value="submit" data-confirm="Po wysłaniu do zatwierdzenia wniosek zostanie zablokowany do edycji. Kontynuować?"><span>Wyślij do zatwierdzenia</span><span aria-hidden="true">→</span></button>
+                        <?php if ($emailEnabled): ?>
+                            <button class="button button-primary" type="submit" name="action" value="send" data-confirm="Wniosek zostanie wysłany e-mailem i zablokowany do edycji. Kontynuować?" title="Wysyła wniosek z PDF na adresy odbiorców i kopię do Ciebie"><span>Wyślij e-mailem</span><span aria-hidden="true">→</span></button>
+                        <?php endif; ?>
                     </div>
                 </div>
             <?php endif; ?>

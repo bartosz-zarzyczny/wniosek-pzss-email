@@ -33,7 +33,7 @@ unset($statusFilters['sending']);
 
     <div class="admin-wide">
     <table class="admin-table">
-        <thead><tr><th>Rok</th><th>Zawodnik</th><th>Licencja</th><th>Status</th><th>Wysłano</th><th>Wersja</th><th></th></tr></thead>
+        <thead><tr><th>Rok</th><th>Zawodnik</th><th>Licencja</th><th>Status</th><th>Wysłano</th><th>E-mail</th><th>Wersja</th><th></th></tr></thead>
         <tbody>
         <?php foreach ($applicationRows as $row): ?>
             <tr>
@@ -45,6 +45,7 @@ unset($statusFilters['sending']);
                     <?php if ($row['status'] === 'unlock_requested' && $row['unlock_note'] !== null): ?><br><small>„<?= h((string) $row['unlock_note']) ?>”</small><?php endif; ?>
                 </td>
                 <td><?= h(formatDateTime($row['submitted_at'])) ?></td>
+                <td><?= $row['submitted_at'] === null ? '—' : ($row['emailed_at'] !== null ? 'wysłano' : 'bez e-maila') ?></td>
                 <td><?= (int) $row['current_version'] ?></td>
                 <td>
                     <div class="admin-actions">
@@ -62,7 +63,7 @@ unset($statusFilters['sending']);
             </tr>
         <?php endforeach; ?>
         <?php if ($applicationRows === []): ?>
-            <tr><td colspan="7">Brak wniosków dla wybranych filtrów.</td></tr>
+            <tr><td colspan="8">Brak wniosków dla wybranych filtrów.</td></tr>
         <?php endif; ?>
         </tbody>
     </table>
@@ -73,6 +74,7 @@ unset($statusFilters['sending']);
     <section class="admin-card">
         <h2>Wniosek <?= (int) $viewApplication['license_year'] ?> — <?= h((string) $viewApplication['first_name'] . ' ' . (string) $viewApplication['last_name']) ?></h2>
         <p>Status: <span class="status-badge status-<?= h((string) $viewApplication['status']) ?>"><?= h(ApplicationService::STATUS_LABELS[$viewApplication['status']] ?? (string) $viewApplication['status']) ?></span>
+            · wysłano e-mailem: <?= $viewApplication['emailed_at'] !== null ? h(formatDateTime($viewApplication['emailed_at'])) : 'nie' ?>
             · licencja <?= h((string) $viewApplication['license_number']) ?> · <?= h((string) $viewApplication['email']) ?></p>
         <?php
         $viewForm = $viewState['form'];

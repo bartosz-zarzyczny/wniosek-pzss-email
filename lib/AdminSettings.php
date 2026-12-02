@@ -233,6 +233,12 @@ final class AdminSettings
         return $result;
     }
 
+    /** Czy zawodnik może wysłać wniosek e-mailem (przycisk „Wyślij e-mailem”). Domyślnie tak. */
+    public static function athleteEmailEnabled(array $settings): bool
+    {
+        return ($settings['athlete_email_enabled'] ?? true) !== false;
+    }
+
     public static function parseBaseUrl(string $value): string
     {
         $value = rtrim(trim($value), '/');
