@@ -80,6 +80,13 @@ Przycisk „Wyszukaj moje starty” w sekcji 01 formularza (`lookup.php`) wyszuk
 
 Tabele tworzy `database/schema.sql`; panel administracyjny sam dodaje brakujące tabele i kolumny przy pierwszym wejściu, więc na hostingu nie trzeba ręcznie importować schematu.
 
+**Aktualizacja istniejącej bazy** (np. na vh.pl) niczego nie zakłada od nowa ani nie usuwa danych — dodaje tylko sześć tabel potrzebnych do wniosków z logowaniem (`athletes`, `login_tokens`, `link_requests`, `applications`, `application_files`, `application_events`). Są dwie drogi:
+
+1. automatycznie: wgraj pliki (bez własnych `settings.json` i `local.php`) i otwórz `admin.php` lub `login.php` — brakujące tabele i kolumny powstaną same;
+2. ręcznie: w phpMyAdmin zaimportuj `database/update-login.sql` (tylko `CREATE TABLE IF NOT EXISTS`, bezpieczny do wielokrotnego uruchomienia). Brakujące kolumny starszych tabel dodaje wtedy panel przy pierwszym wejściu.
+
+Przed aktualizacją zrób kopię bazy. Użytkownik bazy potrzebuje uprawnień do tworzenia tabel i kluczy obcych.
+
 ### Panel administracyjny (`admin.php`)
 
 - **Pierwsze wejście:** gdy w bazie nie ma żadnego użytkownika, panel pokazuje formularz utworzenia pierwszego konta (login + hasło min. 10 znaków). Zrób to od razu po wdrożeniu — kto pierwszy otworzy `admin.php`, zakłada konto.
@@ -103,9 +110,19 @@ Oprócz anonimowego formularza aplikacja ma tryb, w którym zawodnik loguje się
 
 ### Panel administratora
 
-- **Zawodnicy:** edycja listy, dezaktywacja, usuwanie (tylko osób bez wniosków), import i eksport CSV (kolumny: imię, nazwisko, e-mail, numer licencji; separator `;` lub `,`; UTF-8 albo Windows-1250; nagłówek opcjonalny; istniejące adresy e-mail są aktualizowane).
+- **Zawodnicy:** edycja listy, dezaktywacja, usuwanie (tylko osób bez wniosków), import i eksport CSV (kolumny: imię, nazwisko, e-mail, numer licencji; separator `;` lub `,`; UTF-8 albo Windows-1250; nagłówek opcjonalny; istniejące adresy e-mail są aktualizowane, błędne wiersze są wypisywane z numerem, a poprawne i tak się importują). Wzór pliku: `database/zawodnicy-przyklad.csv` (dane fikcyjne — podmień je przed importem).
 - **Wnioski:** wszystkie rozpoczęte i wysłane wnioski z filtrem po roku, statusie i frazie; szczegóły z historią zdarzeń; pobieranie PDF każdej wersji; **Odblokuj** (z prośbą lub bez niej — zawodnik dostaje e-mail), **Archiwizuj** i **Przywróć**; ręczne tworzenie wniosku dla zawodnika; eksport listy do CSV. Prośby o odblokowanie są na górze listy i widoczne w nazwie zakładki.
 - **Ustawienia:** tryb formularza, ważność linku logującego (5–10080 min, domyślnie 4320 = 3 dni), czas sesji zawodnika (1–72 h, domyślnie 8), limit próśb o link na godzinę (1–20, domyślnie 3 na e-mail i 5× więcej na adres IP) oraz `base_url` — adres strony używany w linkach z e-maili. **Ustaw `base_url`**; bez niego adres jest budowany z nagłówka `Host`.
+
+### Testowanie bez wysyłki e-maila
+
+Lokalnie albo gdy poczta nie działa, link logujący można wygenerować z wiersza poleceń (zawodnik musi być na liście):
+
+```
+php tools/login_link.php jan.kowalski@example.com http://localhost:8000
+```
+
+Skrypt wypisuje jednorazowy link o ważności z ustawień panelu i unieważnia poprzednie linki tego zawodnika. Adres bazowy (drugi argument) można pominąć, jeśli ustawiono `base_url`. Skrypt działa wyłącznie w CLI.
 
 ### Statusy wniosku
 
@@ -131,6 +148,9 @@ Oprócz anonimowego formularza aplikacja ma tryb, w którym zawodnik loguje się
 | `lib/AdminAuth.php`, `lib/MzssImporter.php`, `lib/Schema.php` | Konta, import PDF z kalendarza lub ręczny, tworzenie tabel |
 | `tools/parse_pdf.py`, `tools/vendor/` | Odczyt zawodników z PDF (Python + pypdf) |
 | `tools/import_results.py`, `database/` | Ręczny import wyników do SQL, schemat bazy |
+| `database/update-login.sql` | Samo dodanie tabel wniosków z logowaniem do istniejącej bazy (bez zmiany danych) |
+| `database/zawodnicy-przyklad.csv` | Wzór pliku CSV do importu zawodników |
+| `tools/login_link.php` | Generowanie linku logującego bez wysyłki e-maila (CLI, testy) |
 | `tests/StartLookupTest.php` | Test wyszukiwania po licencji i dla rekordów bez licencji |
 | `local.php`, `local.example.php` | Dane dostępowe do bazy (`local.php` poza repozytorium) |
 | `download_pdf/` | Pobrane PDF-y z wynikami (poza repozytorium, zablokowane w `.htaccess`) |
